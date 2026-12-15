@@ -89,43 +89,88 @@ copyPhoneButtons.forEach((button) => {
 
 const anfrageForm = document.querySelector("#anfrage-form");
 if (anfrageForm) {
-  anfrageForm.addEventListener("submit", (event) => {
+  const submitButton = anfrageForm.querySelector('button[type="submit"]');
+  const status = document.querySelector("#form-status");
+  const defaultButtonText = submitButton ? submitButton.innerHTML : "";
+
+  anfrageForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!anfrageForm.reportValidity()) return;
 
-    const data = new FormData(anfrageForm);
-    const lines = [
-      "Neue Anfrage über die Website",
-      "",
-      `Name: ${data.get("name") || ""}`,
-      `Firma: ${data.get("firma") || ""}`,
-      `Straße, Hausnummer: ${data.get("adresse") || ""}`,
-      `PLZ, Ort: ${data.get("ort") || ""}`,
-      `E-Mail-Adresse: ${data.get("email") || ""}`,
-      `Gesuchtes Teil: ${data.get("gesuchtesTeil") || ""}`,
-      `Fahrzeugmarke: ${data.get("fahrzeugmarke") || ""}`,
-      `Baujahr: ${data.get("baujahr") || ""}`,
-      `Fahrgestellnummer: ${data.get("fahrgestellnummer") || ""}`,
-      `HSN: ${data.get("hsn") || ""}`,
-      `TSN: ${data.get("tsn") || ""}`,
-      "",
-      `Bemerkungen: ${data.get("bemerkungen") || ""}`,
-    ];
+    const formData = new FormData(anfrageForm);
+    const accessKey = String(formData.get("access_key") || "").trim();
+    if (!accessKey || accessKey === "YOUR_WEB3FORMS_ACCESS_KEY") {
+      if (status) {
+        status.textContent = "Das Anfrageformular ist noch nicht eingerichtet. Bitte kontaktieren Sie uns telefonisch.";
+        status.classList.add("is-visible");
+      }
+      return;
+    }
 
-    const status = document.querySelector("#form-status");
+    const payload = Object.fromEntries(formData.entries());
+    payload.subject = "Neue Anfrage über die Website";
+    payload.from_name = "Antriebstechnik Weber Website";
+    payload.replyto = String(formData.get("email") || "");
+
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "Anfrage wird gesendet …";
+    }
     if (status) {
-      status.textContent = "Gmail wird geöffnet. Bitte prüfen Sie die Angaben und senden Sie die E-Mail ab.";
+      status.textContent = "Ihre Anfrage wird gesendet …";
       status.classList.add("is-visible");
     }
 
-    const subject = encodeURIComponent("Anfrage über die Website");
-    const body = encodeURIComponent(lines.join("\n"));
-    const gmailUrl =
-      "https://mail.google.com/mail/?view=cm&fs=1" +
-      "&to=getriebeweber%40freenet.de" +
-      `&su=${subject}` +
-      `&body=${body}`;
-    window.open(gmailUrl, "_blank", "noopener,noreferrer");
+    try {
+      const response = await fetch("https://api.web3forms.com/submit", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const responseText = await response.text();
+      let result;
+      try {
+        result = JSON.parse(responseText);
+      } catch {
+        throw new Error(
+          "Der E-Mail-Dienst hat keine gültige JSON-Antwort gesendet. Bitte prüfen Sie den API-Endpunkt und versuchen Sie es erneut."
+        );
+      }
+
+      if (!response.ok || !result.success) {
+        const apiMessage = typeof result.message === "string" ? result.message.toLowerCase() : "";
+        if (/access key|api key|invalid key/.test(apiMessage)) {
+          throw new Error("Der Web3Forms Access Key ist ungültig. Bitte prüfen Sie den Access Key.");
+        }
+        if (/email|recipient|activate|verify/.test(apiMessage)) {
+          throw new Error("Web3Forms konnte die Empfängeradresse nicht bestätigen. Bitte prüfen Sie Ihr Web3Forms-Konto.");
+        }
+        throw new Error("Die Anfrage konnte nicht gesendet werden. Bitte prüfen Sie Ihre Angaben und versuchen Sie es erneut.");
+      }
+
+      if (status) {
+        status.textContent = "Vielen Dank! Ihre Anfrage wurde erfolgreich gesendet. Wir melden uns bei Ihnen.";
+      }
+      anfrageForm.reset();
+    } catch (error) {
+      if (status) {
+        status.textContent =
+          error instanceof TypeError
+            ? "Keine Verbindung zum E-Mail-Dienst. Bitte prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut."
+            : error instanceof Error
+              ? error.message
+              : "Beim Senden ist ein Fehler aufgetreten. Bitte versuchen Sie es erneut.";
+      }
+    } finally {
+      if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.innerHTML = defaultButtonText;
+      }
+    }
   });
 }
 
